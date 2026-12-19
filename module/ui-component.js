@@ -17,11 +17,11 @@
     position: "fixed",
     bottom: "20px",
     right: "20px",
-    width: "340px",
+    width: "360px",
     padding: "14px",
     borderRadius: "12px",
-    background: "rgba(30, 34, 42, 0.94)",
-    boxShadow: "0 8px 28px rgba(0, 0, 0, 0.28)",
+    background: "rgba(24, 28, 36, 0.95)",
+    boxShadow: "0 8px 28px rgba(0, 0, 0, 0.32)",
     color: "#f3f4f6",
     fontSize: "13px",
     fontFamily: "Arial, sans-serif",
@@ -30,7 +30,10 @@
 
   panel.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-      <strong style="font-size:14px;">Export Status</strong>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <strong style="font-size:14px;">ESS Exporter <span style="font-size:11px;color:#94a3b8;font-weight:500;">v2.0.0</span></strong>
+        <span id="status-pct-badge" style="padding:2px 7px;border-radius:10px;background:#2563eb;color:#fff;font-weight:bold;font-size:12px;">0%</span>
+      </div>
       <div style="display:flex;gap:4px;">
         <button id="pause-status" title="Tạm dừng / Tiếp tục" style="padding:2px 8px;background:#f59e0b;color:#111;border:none;border-radius:6px;font-size:12px;cursor:pointer;">⏸</button>
         <button id="stop-status" title="Dừng hẳn" style="padding:2px 8px;background:#ef4444;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer;">⏹</button>
@@ -40,28 +43,29 @@
     </div>
     <div style="margin:8px 0 6px;">
       <div id="status-progress-text" style="font-size:12px;color:#93c5fd;margin-bottom:4px;min-height:16px;">Đang khởi tạo...</div>
-      <div style="width:100%;height:6px;background:rgba(255,255,255,0.15);border-radius:4px;overflow:hidden;">
-        <div id="status-progress-bar" style="width:0%;height:100%;background:#22c55e;transition:width 0.2s ease;"></div>
+      <div style="width:100%;height:8px;background:rgba(255,255,255,0.15);border-radius:4px;overflow:hidden;">
+        <div id="status-progress-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#3b82f6,#22c55e);transition:width 0.2s ease;"></div>
       </div>
+      <div id="status-metrics" style="font-size:11px;color:#cbd5e1;margin-top:5px;min-height:15px;"></div>
     </div>
-    <div id="status-content" style="max-height:240px;overflow-y:auto;font-size:12px;line-height:1.4;border-top:1px solid rgba(255,255,255,0.12);padding-top:6px;"></div>
+    <div id="status-content" style="max-height:220px;overflow-y:auto;font-size:12px;line-height:1.4;border-top:1px solid rgba(255,255,255,0.12);padding-top:6px;"></div>
   `;
 
   const restoreButton = document.createElement("button");
   restoreButton.id = "restore-status";
-  restoreButton.innerText = "📌";
+  restoreButton.textContent = "📌 0%";
   Object.assign(restoreButton.style, {
     position: "fixed",
     bottom: "20px",
     right: "20px",
-    width: "40px",
-    height: "40px",
+    padding: "8px 12px",
     border: "none",
-    borderRadius: "50%",
-    background: "rgba(30, 34, 42, 0.9)",
+    borderRadius: "20px",
+    background: "rgba(24, 28, 36, 0.92)",
     color: "#fff",
-    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.25)",
-    fontSize: "18px",
+    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.28)",
+    fontSize: "13px",
+    fontWeight: "bold",
     cursor: "pointer",
     display: "none",
     zIndex: "10000",

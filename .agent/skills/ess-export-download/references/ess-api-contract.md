@@ -12,7 +12,7 @@
    - `ImageUri` variants probed: `mixed` (`a\b\c/d/...`), `raw`, forward-slashed `a/b/c/d/...`, with and without `Authorization: Bearer <token>`.
    - Validated via magic bytes (`ffd8ff` JPEG, `89504e47` PNG, `47494638` GIF, `52494646..57454250` WEBP).
 3. **`POST GetListImage`** (ZIP fallback)
-   - Must send JSON object (bare array causes .NET 400). Probes 8 shapes using `imageNames` + optional `imageType`.
+   - Official web payload: `{ imageType, imageNames: ["CI-..."], ids: [null, ...] }` (placed first in `shapes`).
 4. **`POST ExportSelectedAlbum`** (legacy, currently returns empty rows on ESS)
    - Body: `{ imageName: chunk.join(";"), imageType }`
 

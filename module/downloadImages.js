@@ -1,6 +1,66 @@
-// ===== Tải thẳng xuống ổ đĩa bằng chrome.downloads (không giữ ảnh trong RAM của tab) =====
+// ===== Tải thẳng xuống ổ đĩa bằng chrome.downloads (tối ưu cho 2-3 GB, hỗ trợ Resume + Retry Pass + Xác thực đủ ảnh) =====
 const validYmd = (y, m, d) => +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 && +y >= 2000 && +y <= 2100;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CHECKPOINT_PREFIX = "__ess_dl_done_v1_";
+const CHECKPOINT_TTL_DAYS = 7;
+
+// Định dạng dung lượng dễ đọc (MB / GB)
+function fmtBytes(bytes) {
+  if (!bytes || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+}
+
+// Định dạng thời gian còn lại (ETA) dễ đọc
+function fmtEta(seconds) {
+  if (!isFinite(seconds) || seconds < 0) return "--";
+  const s = Math.round(seconds);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const remS = s % 60;
+  if (m < 60) return `${m}p ${String(remS).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return `${h}g ${String(remM).padStart(2, "0")}p`;
+}
+
+const SPEED_PROFILES = {
+  light: { concurrency: 2, paceMs: 120, label: "Nhẹ máy (2 luồng)" },
+  balanced: { concurrency: 4, paceMs: 45, label: "Cân bằng (4 luồng)" },
+  fast: { concurrency: 6, paceMs: 10, label: "Tối đa (6 luồng)" },
+};
+
+// Đọc lại access_token mới nhất từ sessionStorage (tránh lỗi hết token khi tải 2-3 GB kéo dài 30+ phút)
+function getFreshToken(fallbackToken) {
+  try {
+    const raw = sessionStorage.getItem("web_authnResult");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.access_token) return parsed.access_token;
+    }
+  } catch (e) { /* giữ token cũ */ }
+  return fallbackToken;
+}
+
+// Làm sạch tên file an toàn tuyệt đối cho cả Windows (NTFS, MAX_PATH 260 ký tự, tên cấm CON/NUL...) và Linux
+const WIN_RESERVED_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+function sanitizeWinFilename(rawName, maxLen = 120) {
+  let s = String(rawName || "image")
+    .replace(/[\x00-\x1f<>:"\\|?*\/]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/, ""); // Windows cấm dấu chấm hoặc khoảng trắng ở cuối tên file
+  if (!s) s = "image";
+  if (WIN_RESERVED_RE.test(s)) s = "_" + s;
+  if (s.length > maxLen) {
+    // Giữ lại phần đầu + hash ngắn từ tên gốc để tránh trùng tên khi cắt ngắn cho Windows MAX_PATH
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    const suffix = "_" + h.toString(36);
+    s = s.slice(0, maxLen - suffix.length).replace(/[. ]+$/, "") + suffix;
+  }
+  return s;
+}
 
 // Kiểm tra trạng thái Pause / Cancel từ nút điều khiển trên status panel
 async function waitIfPaused() {
@@ -23,6 +83,90 @@ function dayOfUri(uriMap, name) {
   return "KhongRoNgay";
 }
 
+// ===== Checkpoint / Resume theo ngày trong localStorage =====
+function cleanupOldCheckpoints() {
+  try {
+    const now = Date.now();
+    const maxAge = CHECKPOINT_TTL_DAYS * 86400 * 1000;
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(CHECKPOINT_PREFIX)) continue;
+      try {
+        const obj = JSON.parse(localStorage.getItem(k) || "{}");
+        if (!obj.ts || now - obj.ts > maxAge) localStorage.removeItem(k);
+      } catch (e) {
+        localStorage.removeItem(k);
+      }
+    }
+  } catch (e) { /* ignore quota/storage errors */ }
+}
+
+function loadDoneSet(days) {
+  const doneSet = new Set();
+  try {
+    for (const day of days) {
+      const raw = localStorage.getItem(CHECKPOINT_PREFIX + day);
+      if (!raw) continue;
+      const obj = JSON.parse(raw);
+      if (Array.isArray(obj.names)) {
+        for (const n of obj.names) doneSet.add(n);
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return doneSet;
+}
+
+function createCheckpointWriter() {
+  const perDay = new Map(); // day -> Set(names)
+  const dirtyDays = new Set();
+  let pendingCount = 0;
+  let lastFlushTs = Date.now();
+
+  const ensureDay = (day) => {
+    if (!perDay.has(day)) {
+      const set = new Set();
+      try {
+        const raw = localStorage.getItem(CHECKPOINT_PREFIX + day);
+        if (raw) {
+          const obj = JSON.parse(raw);
+          if (Array.isArray(obj.names)) obj.names.forEach((n) => set.add(n));
+        }
+      } catch (e) { /* ignore */ }
+      perDay.set(day, set);
+    }
+    return perDay.get(day);
+  };
+
+  const flush = () => {
+    if (dirtyDays.size === 0) return;
+    for (const day of dirtyDays) {
+      try {
+        const names = Array.from(perDay.get(day) || []);
+        localStorage.setItem(
+          CHECKPOINT_PREFIX + day,
+          JSON.stringify({ ts: Date.now(), names })
+        );
+      } catch (e) {
+        cleanupOldCheckpoints();
+      }
+    }
+    dirtyDays.clear();
+    pendingCount = 0;
+    lastFlushTs = Date.now();
+  };
+
+  return {
+    mark(day, name) {
+      ensureDay(day).add(name);
+      dirtyDays.add(day);
+      pendingCount++;
+      // Flush theo lô lớn (100 ảnh hoặc 5 giây) để tránh localStorage.setItem đồng bộ gây khựng main thread
+      if (pendingCount >= 100 || Date.now() - lastFlushTs >= 5000) flush();
+    },
+    flush,
+  };
+}
+
 // Gửi message cho background; trả về undefined nếu background không phản hồi
 function sendBg(msg) {
   return new Promise((resolve) => {
@@ -37,6 +181,18 @@ function sendBg(msg) {
   });
 }
 
+// Lưu file báo cáo danh sách ảnh lỗi (.txt) về máy để đối chiếu đủ 100%
+function downloadTextReport(fileName, content) {
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
 async function isImageBlob(blob) {
   const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
   const hex = Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -47,17 +203,38 @@ async function isImageBlob(blob) {
 }
 
 // Lưu ảnh vào Downloads/ESS_Images/<ngày>/<tên ảnh>.
-// Tối ưu: pre-probe 1 lần duy nhất, concurrency vừa phải (3 luồng) + pacing nhẹ để không đơ máy.
-async function downloadToDisk(imageList, token, baseURL, updateStatusPanel, uriMap) {
+// Tối ưu cho 2-3 GB: Checkpoint/Resume, xác thực file >128B & đúng MIME, Multi-pass Retry + Exponential Backoff.
+async function downloadToDisk(imageList, initialToken, baseURL, updateStatusPanel, uriMap, speedMode = "balanced") {
+  const profile = SPEED_PROFILES[speedMode] || SPEED_PROFILES.balanced;
+  updateStatusPanel(`⚡ Chế độ tải: ${profile.label}`);
   const filesBase = baseURL.replace(/AlbumMngt\/?$/, "Files/");
-  const leftover = [];
+  let token = getFreshToken(initialToken);
+  let totalBytes = 0;
   let ok = 0;
-  let done = 0;
-  let consecutiveFails = 0;
+  let skipped = 0;
   let learned = null; // dạng URL đã chạy được: { vi, withAuth }
+  const failReasons = new Map(); // name -> last error
 
-  const CONCURRENCY = 3; // 3 luồng: đủ nhanh mà không bão I/O ổ đĩa & UI Chrome
-  const PACE_MS = 60;    // nghỉ nhẹ giữa các ảnh để OS/app khác luôn mượt
+  cleanupOldCheckpoints();
+  const days = Array.from(new Set(imageList.map((n) => dayOfUri(uriMap, n))));
+  const alreadyDone = loadDoneSet(days);
+  const checkpoint = createCheckpointWriter();
+
+  const toDownload = [];
+  for (const name of imageList) {
+    if (alreadyDone.has(name)) {
+      skipped++;
+    } else {
+      toDownload.push(name);
+    }
+  }
+
+  if (skipped > 0) {
+    updateStatusPanel(`⏭️ Bỏ qua ${skipped}/${imageList.length} ảnh đã tải thành công trước đó (còn ${toDownload.length} ảnh).`);
+  }
+  if (toDownload.length === 0) {
+    return { ok: 0, skipped, leftover: [], failReasons, totalBytes: 0, cancelled: false };
+  }
 
   const variantsOf = (name) => {
     const rel = uriMap[name];
@@ -73,8 +250,9 @@ async function downloadToDisk(imageList, token, baseURL, updateStatusPanel, uriM
     return (raw.match(/\.(png|jpe?g|gif|webp)$/i) || [".png"])[0].toLowerCase();
   };
 
-  // Thử tải bằng fetch để biết dạng URL nào chạy được (chỉ chạy 1 lần đầu hoặc khi nhiều lỗi liên tiếp)
+  // Thử tải bằng fetch để biết dạng URL nào chạy được (chạy 1 lần đầu hoặc khi chuyển sang Retry Pass)
   const probe = async (name) => {
+    token = getFreshToken(token);
     const vs = variantsOf(name);
     for (let vi = 0; vi < vs.length; vi++) {
       if (vs.indexOf(vs[vi]) !== vi) continue;
@@ -89,81 +267,134 @@ async function downloadToDisk(imageList, token, baseURL, updateStatusPanel, uriM
     return null;
   };
 
-  const save = async (name, p) => {
+  const saveOnce = async (name, p) => {
     const v = variantsOf(name)[p.vi];
-    if (!v) return false;
-    const safe = String(name).replace(/[<>:"\\|?*\/]/g, "_");
+    if (!v) return { ok: false, error: "NO_URI" };
+    const safe = sanitizeWinFilename(name, 120);
+    const day = sanitizeWinFilename(dayOfUri(uriMap, name), 32);
     const res = await sendBg({
       type: "ESS_DOWNLOAD",
       url: urlFor(v),
-      filename: `ESS_Images/${dayOfUri(uriMap, name)}/${safe}${extOf(name)}`,
+      filename: `ESS_Images/${day}/${safe}${extOf(name)}`,
       headers: p.withAuth ? [{ name: "Authorization", value: `Bearer ${token}` }] : [],
     });
-    return !!(res && res.ok);
+    if (!res) return { ok: false, error: "BG_NO_RESPONSE" };
+    return res;
   };
 
-  // Pre-probe 1 lần duy nhất trên tối đa 3 ảnh đầu để tránh tất cả worker cùng probe song song
-  for (let i = 0; i < Math.min(3, imageList.length) && !learned; i++) {
-    if (await waitIfPaused()) return { ok, leftover: imageList.slice(), cancelled: true };
-    learned = await probe(imageList[i]);
+  // Pre-probe 1 lần duy nhất trên tối đa 3 ảnh đầu
+  for (let i = 0; i < Math.min(3, toDownload.length) && !learned; i++) {
+    if (await waitIfPaused()) return { ok: 0, skipped, leftover: toDownload.slice(), failReasons, totalBytes: 0, cancelled: true };
+    learned = await probe(toDownload[i]);
   }
   if (!learned) {
-    // Không probe được dạng URL nào -> nhường ngay cho fallback
-    return { ok: 0, leftover: imageList.slice(), cancelled: false };
+    return { ok: 0, skipped, leftover: toDownload.slice(), failReasons, totalBytes: 0, cancelled: false };
   }
 
-  let nextIdx = 0;
-  let lastReport = 0;
+  // Hàm chạy 1 lượt tải với số luồng & backoff tùy chỉnh
+  const runPass = async (items, { label, concurrency, paceMs, backoffs }) => {
+    const failedPass = [];
+    let passDone = 0;
+    let passOk = 0;
+    let consecutiveFails = 0;
+    let nextIdx = 0;
+    let lastReport = 0;
+    const passStartTs = Date.now();
 
-  const worker = async () => {
-    while (true) {
-      if (await waitIfPaused()) return;
-      const idx = nextIdx++;
-      if (idx >= imageList.length) return;
-      const name = imageList[idx];
-
-      let success = await save(name, learned);
-      if (!success) {
-        // Retry 1 lần nhẹ trước khi bỏ qua (tránh re-probe 6 request cho mỗi ảnh 404)
-        await sleep(300);
+    const worker = async () => {
+      while (true) {
         if (await waitIfPaused()) return;
-        success = await save(name, learned);
-      }
+        const idx = nextIdx++;
+        if (idx >= items.length) return;
+        const name = items[idx];
 
-      if (!success && consecutiveFails >= 5) {
-        // Chỉ probe lại khi có nhiều lỗi liên tiếp (dấu hiệu URL/auth đổi)
-        const p = await probe(name);
-        if (p) {
-          learned = p;
-          success = await save(name, p);
+        let res = await saveOnce(name, learned);
+        // Retry với Exponential Backoff nếu lỗi tạm thời
+        for (let attempt = 0; !res.ok && attempt < backoffs.length; attempt++) {
+          await sleep(backoffs[attempt]);
+          if (await waitIfPaused()) return;
+          if (consecutiveFails >= 4) token = getFreshToken(token);
+          res = await saveOnce(name, learned);
         }
-      }
 
-      if (success) {
-        ok++;
-        consecutiveFails = 0;
-      } else {
-        consecutiveFails++;
-        leftover.push(name);
-      }
-      done++;
+        // Nếu có >= 5 lỗi liên tiếp: làm mới token & re-probe 1 lần
+        if (!res.ok && consecutiveFails >= 5) {
+          const p = await probe(name);
+          if (p) {
+            learned = p;
+            res = await saveOnce(name, p);
+          }
+        }
 
-      const now = Date.now();
-      if (done === imageList.length || now - lastReport >= 400) {
-        lastReport = now;
-        updateStatusPanel(
-          `💾 Đang lưu xuống ổ đĩa: ${done}/${imageList.length} (OK: ${ok}, lỗi: ${leftover.length})`,
-          { progress: true, pct: Math.round((done / imageList.length) * 100) }
-        );
-      }
+        if (res.ok) {
+          ok++;
+          passOk++;
+          totalBytes += res.fileSize || 0;
+          consecutiveFails = 0;
+          failReasons.delete(name);
+          checkpoint.mark(dayOfUri(uriMap, name), name);
+        } else {
+          consecutiveFails++;
+          failReasons.set(name, res.error || "UNKNOWN");
+          failedPass.push(name);
+        }
 
-      await sleep(PACE_MS);
-    }
+        passDone++;
+        const now = Date.now();
+        if (passDone === items.length || now - lastReport >= 400) {
+          lastReport = now;
+          const totalCompleted = skipped + ok;
+          const pct = Math.round((totalCompleted / imageList.length) * 100);
+          const elapsedSec = Math.max(0.5, (now - passStartTs) / 1000);
+          const rate = passDone / elapsedSec;
+          const remainSec = rate > 0 ? (items.length - passDone) / rate : -1;
+          updateStatusPanel(
+            `💾 [${label}] ${totalCompleted}/${imageList.length} ảnh (${pct}%) — Lỗi: ${failedPass.length}`,
+            {
+              progress: true,
+              pct,
+              metrics: `Dung lượng: ${fmtBytes(totalBytes)} | Tốc độ: ${rate.toFixed(1)} ảnh/s | Còn lại: ~${fmtEta(remainSec)}`,
+            }
+          );
+        }
+
+        if (paceMs > 0) await sleep(paceMs);
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+    checkpoint.flush();
+    return failedPass;
   };
 
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, imageList.length) }, worker));
+  // Pass 1: chạy theo chế độ tốc độ người dùng chọn
+  let leftover = await runPass(toDownload, {
+    label: "Lượt 1",
+    concurrency: profile.concurrency,
+    paceMs: profile.paceMs,
+    backoffs: [800, 2500],
+  });
+
+  // Pass 2 (Retry Pass): vét lại các ảnh bị rớt do mạng/server nghẽn tạm thời
+  const cancelledAfterPass1 = !!(globalThis.__essControl && globalThis.__essControl.cancelled);
+  if (!cancelledAfterPass1 && leftover.length > 0) {
+    updateStatusPanel(`🔄 Vét lại ${leftover.length} ảnh lỗi (Lượt 2 - chế độ chậm chắc chắn)...`);
+    await sleep(3000);
+    token = getFreshToken(token);
+    const reprobed = await probe(leftover[0]);
+    if (reprobed) learned = reprobed;
+
+    leftover = await runPass(leftover, {
+      label: "Lượt 2 - Vét lỗi",
+      concurrency: 2,
+      paceMs: 120,
+      backoffs: [1500, 4000],
+    });
+  }
+
+  checkpoint.flush();
   const cancelled = !!(globalThis.__essControl && globalThis.__essControl.cancelled);
-  return { ok, leftover, cancelled };
+  return { ok, skipped, leftover, failReasons, totalBytes, cancelled };
 }
 
 export async function downloadImages(
@@ -172,43 +403,81 @@ export async function downloadImages(
   baseURL,
   updateStatusPanel,
   uriMap = {},
-  imageType = ""
+  imageType = "",
+  speedMode = "balanced"
 ) {
   // Khử trùng tên ảnh để không tải lặp
   imageList = Array.from(new Set(imageList.filter(Boolean)));
-  if (imageList.length === 0) {
+  const totalRequested = imageList.length;
+  if (totalRequested === 0) {
     updateStatusPanel("❌ Không có ảnh nào để tải.");
     return;
   }
 
   const chunkSize = 48;
 
-  // Ưu tiên lưu thẳng xuống ổ đĩa bằng chrome.downloads (không tốn RAM của tab).
-  // Ảnh nào không lưu được thì rơi xuống cách dự phòng: đóng gói ZIP theo ngày.
+  // Ưu tiên 100% lưu thẳng xuống ổ đĩa bằng chrome.downloads (0 byte RAM trên tab, chịu được 2-3 GB+)
   let diskOk = 0;
+  let diskSkipped = 0;
+  let diskBytes = 0;
   let skipDirect = false;
+  let diskFailReasons = new Map();
+
   const ping = await sendBg({ type: "ESS_PING" });
   if (ping && ping.ok) {
-    const res = await downloadToDisk(imageList, token, baseURL, updateStatusPanel, uriMap);
+    const res = await downloadToDisk(imageList, token, baseURL, updateStatusPanel, uriMap, speedMode);
     diskOk = res.ok;
+    diskSkipped = res.skipped;
+    diskBytes = res.totalBytes;
+    diskFailReasons = res.failReasons || new Map();
+
     if (res.cancelled) {
       await sendBg({ type: "ESS_CANCEL_DOWNLOADS" });
-      updateStatusPanel(`🛑 Đã dừng tải theo yêu cầu (đã lưu ${diskOk} ảnh vào Downloads/ESS_Images/).`);
+      updateStatusPanel(
+        `🛑 Đã dừng theo yêu cầu. Tiến độ đã được lưu (OK: ${diskOk + diskSkipped}/${totalRequested}, ${fmtBytes(diskBytes)}) — chạy lại lần sau sẽ tự tải tiếp phần còn thiếu.`
+      );
       return;
     }
+
     imageList = res.leftover;
     skipDirect = true;
+
     if (imageList.length === 0) {
-      updateStatusPanel(`✅ Hoàn tất: ${diskOk} ảnh đã lưu vào Downloads/ESS_Images/<ngày>/`);
+      updateStatusPanel(
+        `✅ ĐỦ 100%: ${diskOk + diskSkipped}/${totalRequested} ảnh (mới: ${diskOk}, có sẵn: ${diskSkipped}, ${fmtBytes(diskBytes)}) trong Downloads/ESS_Images/<ngày>/`,
+        { progress: true, pct: 100 }
+      );
+      updateStatusPanel(`✅ Hoàn tất ĐỦ 100%: ${diskOk + diskSkipped}/${totalRequested} ảnh đã lưu vào Downloads/ESS_Images/<ngày>/`);
       return;
     }
-    updateStatusPanel(`🔄 ${imageList.length} ảnh chưa lưu được trực tiếp, thử cách dự phòng (ZIP theo ngày)`);
+
+    // Bảo vệ RAM: nếu quá nhiều ảnh lỗi (>500 ảnh, thường do rớt mạng hoặc token hết hạn hẳn),
+    // KHÔNG đẩy hàng GB vào JSZip trong RAM mà xuất danh sách lỗi để user chạy lại (Resume tự skip ảnh đã tải).
+    if (imageList.length > 500) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const reportLines = [
+        `Tổng ảnh cần tải: ${totalRequested}`,
+        `Đã lưu thành công: ${diskOk + diskSkipped} (mới: ${diskOk}, có sẵn: ${diskSkipped})`,
+        `Chưa tải được: ${imageList.length}`,
+        `Hướng dẫn: Kiểm tra mạng / đăng nhập lại ESS rồi chạy lại Export — tool sẽ tự động bỏ qua ${diskOk + diskSkipped} ảnh đã tải và chỉ tải nốt ${imageList.length} ảnh thiếu.`,
+        "",
+        "--- Danh sách ảnh chưa tải được ---",
+        ...imageList.map((n) => `${n}\t${diskFailReasons.get(n) || "FAILED"}\t${uriMap[n] || ""}`),
+      ];
+      downloadTextReport(`Failed_Images_${stamp}.txt`, reportLines.join("\n"));
+      updateStatusPanel(
+        `⚠️ Còn ${imageList.length}/${totalRequested} ảnh chưa tải được (đã xuất Failed_Images_${stamp}.txt). Chạy lại để tự động tải tiếp phần thiếu.`
+      );
+      return;
+    }
+
+    updateStatusPanel(`🔄 ${imageList.length} ảnh chưa lưu trực tiếp được, thử cách dự phòng (ZIP theo ngày)`);
   } else {
     updateStatusPanel("ℹ️ Không dùng được chrome.downloads (hãy reload extension), chuyển sang đóng gói ZIP theo ngày");
   }
 
-  // Giảm PART_LIMIT xuống 100 MB để giảm đỉnh RAM và tránh đơ tab khi tạo Blob ZIP
-  const PART_LIMIT = 100 * 1024 * 1024;
+  // Fallback ZIP an toàn RAM: giới hạn 80 MB / part để không bao giờ vỡ bộ nhớ tab
+  const PART_LIMIT = 80 * 1024 * 1024;
   let currentDay = "";
   let zip = null;
   let folder = null;
@@ -262,19 +531,21 @@ export async function downloadImages(
   const uri = (x) => uriMap[x] || x;
   const fwd = (x) => String(uri(x)).replace(/\\/g, "/");
   const shapes = [
+    (n) => ({ imageType, imageNames: n, ids: n.map(() => null) }), // Dạng chính thức của web ESS
+    (n) => ({ imageNames: n, imageType }),
     (n) => ({ imageNames: n.map((x) => x + ".png"), imageType }),
     (n) => ({ imageNames: n.map((x) => x + ".png") }),
     (n) => ({ imageNames: n.map(uri), imageType }),
     (n) => ({ imageNames: n.map(fwd), imageType }),
     (n) => ({ imageNames: n.map(fwd) }),
     (n) => ({ imageNames: n.map(uri) }),
-    (n) => ({ imageNames: n, imageType }),
     (n) => ({ imageNames: n.map((x) => x + ".jpg"), imageType }),
   ];
   let shapeIdx = null;
   let fatal = false;
 
   async function fetchGroup(names) {
+    token = getFreshToken(token);
     const post = (body) =>
       fetch(`${baseURL}GetListImage`, {
         method: "POST",
@@ -469,21 +740,40 @@ export async function downloadImages(
         : `Downloaded_Images_${day}_part${partCount + 1}.zip`;
       updateStatusPanel(`💾 Đang tạo ${fileName}...`);
       await saveZip(zip, fileName);
+      zip = null;
+      folder = null;
     }
   }
   await flushChain;
 
+  const totalOk = okCount + diskOk + diskSkipped;
   if (globalThis.__essControl && globalThis.__essControl.cancelled) {
-    updateStatusPanel(`🛑 Đã dừng theo yêu cầu (tổng đã tải ${okCount + diskOk} ảnh).`);
+    updateStatusPanel(`🛑 Đã dừng theo yêu cầu (tổng đã có ${totalOk}/${totalRequested} ảnh).`);
     return;
   }
 
-  if (failed.length > 0) updateStatusPanel(`⚠️ ${failed.length} ảnh không tải được (xem Failed_Images.txt trong ZIP của ngày tương ứng)`);
+  if (failed.length > 0) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    downloadTextReport(
+      `Failed_Images_${stamp}.txt`,
+      [
+        `Tổng ảnh cần tải: ${totalRequested}`,
+        `Thành công: ${totalOk} (ổ đĩa: ${diskOk + diskSkipped}, ZIP: ${okCount})`,
+        `Lỗi: ${failed.length}`,
+        "",
+        "--- Danh sách ảnh lỗi ---",
+        ...failed.map((n) => `${n}\t${diskFailReasons.get(n) || "FAILED"}\t${uriMap[n] || ""}`),
+      ].join("\n")
+    );
+    updateStatusPanel(`⚠️ Thiếu ${failed.length}/${totalRequested} ảnh — đã xuất Failed_Images_${stamp}.txt`);
+  }
 
-  if (okCount + diskOk === 0) {
+  if (totalOk === 0) {
     updateStatusPanel(`❌ Không tải được ảnh nào. ${errors[0] || ""}`);
     return;
   }
 
-  updateStatusPanel(`✅ Hoàn tất: ${okCount + diskOk} ảnh (${diskOk} lưu thẳng vào Downloads/ESS_Images, ${okCount} trong ZIP), lỗi ${failed.length}`);
+  updateStatusPanel(
+    `✅ Hoàn tất: ${totalOk}/${totalRequested} ảnh (ổ đĩa: ${diskOk + diskSkipped}, ZIP: ${okCount}, lỗi: ${failed.length})`
+  );
 }

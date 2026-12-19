@@ -1,5 +1,9 @@
 // popup.js
 document.addEventListener("DOMContentLoaded", () => {
+  const versionBadge = document.getElementById("appVersion");
+  if (versionBadge && chrome.runtime && chrome.runtime.getManifest) {
+    versionBadge.textContent = `v${chrome.runtime.getManifest().version}`;
+  }
   const app = document.getElementById("app");
   const scripts = [
     "scripts/login.js",

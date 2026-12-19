@@ -23,8 +23,8 @@ description: >-
 4. `readUserExcel()` builds `globalThis.__essStaff` keyed by full `ESS CODE` and `"#" + lastNumber`.
 5. `exportValidImages()` filters `allItems` directly (because ESS `ExportSelectedAlbum` returns empty Excel), writes `Valid Images.xlsx` via `ExcelJS`, then calls `downloadImages()`.
 6. `downloadImages()` deduplicates `imageList` and pings `background.js` (`ESS_PING`):
-   - **Primary**: Pre-probes URL variant once, then runs 3 parallel workers with 60ms pacing (`ESS_DOWNLOAD`) to `Downloads/ESS_Images/<YYYY-MM-DD>/<name>.<ext>`. `background.js` tracks owned IDs and calls `chrome.downloads.erase({ id })` on completion (keeps file on disk, prevents Chrome download UI/DB lag).
-   - **Fallback**: Groups leftover images by day, retries `GetImageNoPrefix`, then `POST AlbumMngt/GetListImage` (8 payload shapes, recursive bisection), saves daily ZIPs (splits at 100 MB) + `Failed_Images.txt`.
+   - **Primary (2–3 GB safe)**: Auto-resumes via `localStorage` daily checkpoints (`__ess_dl_done_v1_<day>`, 7-day TTL), pre-probes URL variant once, refreshes token from `sessionStorage` on repeated failures, runs **Pass 1** (4 workers, exponential backoff) + **Pass 2 retry** (2 workers) via `ESS_DOWNLOAD`. `background.js` validates `fileSize >= 128` and non-text/html MIME (auto-deletes corrupt files for retry) and erases completed entries from Chrome download history.
+   - **Fallback**: Only enters daily ZIP fallback (80 MB part split) when `chrome.downloads` is unavailable or `leftover <= 500`; otherwise exports `Failed_Images_<timestamp>.txt` so user can re-run and resume without OOM.
    - **Controls**: `#custom-status-panel` exposes Pause/Resume/Stop via `globalThis.__essControl` (`{ paused, cancelled }`) and in-place progress bar updates (`updateStatusPanel(msg, { progress: true, pct })`).
 
 ## Detailed API Reference

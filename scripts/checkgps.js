@@ -27,15 +27,46 @@ function initCheckGPS() {
                 return;
             }
 
-            fileUploadContainer.addEventListener("click", () => fileInput.click());
-            fileInput.addEventListener("change", (event) => {
-                if (event.target.files.length > 0) {
-                    selectedFile = event.target.files[0];
-                    fileName.textContent = selectedFile.name;
-                    const reader = new FileReader();
-                    reader.readAsDataURL(selectedFile);
-                    reader.onload = () => (selectedFileBase64 = reader.result);
+            const errorBox = document.getElementById("gpsError");
+            const showError = (msg) => {
+                if (!errorBox) return;
+                if (!msg) {
+                    errorBox.textContent = "";
+                    errorBox.classList.add("none");
+                } else {
+                    errorBox.textContent = msg;
+                    errorBox.classList.remove("none");
                 }
+            };
+
+            const handleFile = (file) => {
+                if (!file) return;
+                if (!file.name.toLowerCase().endsWith(".xlsx") && !file.name.toLowerCase().endsWith(".xls")) {
+                    showError("Định dạng file không hợp lệ. Vui lòng chọn file Excel (.xlsx hoặc .xls).");
+                    return;
+                }
+                showError("");
+                selectedFile = file;
+                fileName.textContent = `✅ ${selectedFile.name}`;
+                const reader = new FileReader();
+                reader.readAsDataURL(selectedFile);
+                reader.onload = () => (selectedFileBase64 = reader.result);
+            };
+
+            fileInput.addEventListener("change", (event) => {
+                if (event.target.files.length > 0) handleFile(event.target.files[0]);
+            });
+            fileUploadContainer.addEventListener("dragover", (e) => {
+                e.preventDefault();
+                fileUploadContainer.classList.add("drag-over");
+            });
+            fileUploadContainer.addEventListener("dragleave", () => {
+                fileUploadContainer.classList.remove("drag-over");
+            });
+            fileUploadContainer.addEventListener("drop", (e) => {
+                e.preventDefault();
+                fileUploadContainer.classList.remove("drag-over");
+                if (e.dataTransfer && e.dataTransfer.files.length > 0) handleFile(e.dataTransfer.files[0]);
             });
 
             exportStoreBtn.addEventListener("click", () => exportData("store"));
@@ -43,19 +74,20 @@ function initCheckGPS() {
             document.getElementById("backToFunctionsFromExport").addEventListener("click", initFunctionSelection);
 
             async function exportData(exportType) {
+                showError("");
                 const date = document.getElementById("Date").value;
                 const button = exportType === "store" ? exportStoreBtn : exportGPSBtn;
 
                 if (!selectedFile) {
-                    alert("Vui lòng upload file Excel trước khi xuất dữ liệu.");
+                    showError("Vui lòng chọn hoặc kéo thả file Excel trước khi xuất dữ liệu.");
                     return;
                 }
                 if (!date) {
-                    alert("Vui lòng chọn ngày.");
+                    showError("Vui lòng chọn ngày.");
                     return;
                 }
-                if (!selectedFile.name.endsWith(".xlsx") && !selectedFile.name.endsWith(".xls")) {
-                    alert("Định dạng file không hợp lệ. Vui lòng upload file Excel (.xlsx hoặc .xls).");
+                if (!selectedFile.name.toLowerCase().endsWith(".xlsx") && !selectedFile.name.toLowerCase().endsWith(".xls")) {
+                    showError("Định dạng file không hợp lệ. Vui lòng chọn file Excel (.xlsx hoặc .xls).");
                     return;
                 }
 

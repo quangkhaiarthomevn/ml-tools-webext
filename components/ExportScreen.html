@@ -1,29 +1,44 @@
 <div id="exportSection" class="section">
-    <h1>Export Data</h1>
-    <div class="form-group">
-        <label for="fromDate">From Date:</label>
-        <input type="date" id="fromDate" class="glass-input">
+    <h1>Tải Ảnh & Dữ Liệu ESS</h1>
+    <div id="exportError" class="form-alert none"></div>
+    <div class="date-row">
+        <div class="form-group">
+            <label for="fromDate">Từ ngày</label>
+            <input type="date" id="fromDate" class="glass-input">
+        </div>
+        <div class="form-group">
+            <label for="toDate">Đến ngày</label>
+            <input type="date" id="toDate" class="glass-input">
+        </div>
     </div>
     <div class="form-group">
-        <label for="toDate">To Date:</label>
-        <input type="date" id="toDate" class="glass-input">
-    </div>
-    <div class="form-group">
-        <label for="imageType">Select Image Type:</label>
+        <label for="imageType">Loại ảnh</label>
         <select id="imageType" class="glass-input">
             <option value="CheckIn">CheckIn</option>
             <option value="CheckOut">CheckOut</option>
         </select>
     </div>
     <div class="form-group">
-        <label>Upload Excel File:</label>
-        <div class="file-upload glass-input">
-            <span id="file-name">📂 Click to upload</span>
-            <input type="file" id="uploadFile" accept=".xlsx,.xls">
-        </div>
+        <label for="downloadSpeed">Tốc độ tải</label>
+        <select id="downloadSpeed" class="glass-input">
+            <option value="balanced" selected>Cân bằng (4 luồng - Khuyên dùng)</option>
+            <option value="fast">Tối đa (6 luồng - Nhanh nhất)</option>
+            <option value="light">Nhẹ máy (2 luồng - Êm nhất)</option>
+        </select>
     </div>
+    <details class="optional-filter">
+        <summary>⚙️ Tùy chọn nâng cao: Lọc theo file Excel (bỏ qua để tải hết)</summary>
+        <div class="form-group" style="margin-top:8px;margin-bottom:0;">
+            <label for="uploadFile" class="file-upload" id="fileDropZone">
+                <span id="file-name">📂 Chọn hoặc kéo thả file .xlsx / .xls</span>
+                <input type="file" id="uploadFile" accept=".xlsx,.xls">
+            </label>
+        </div>
+    </details>
     <button id="exportExcelBtn" class="none"></button>
     <button id="exportImagesBtn" class="none"></button>
-    <button id="downloadValidImagesBtn" class="glass-button">▶</button>
-    <button id="backToFunctionsFromExport" class="glass-button">Back</button>
+    <div class="btn-stack">
+        <button id="downloadValidImagesBtn" class="glass-button btn-primary">▶ Tải tất cả ảnh</button>
+        <button id="backToFunctionsFromExport" class="glass-button btn-secondary">← Quay lại</button>
+    </div>
 </div>

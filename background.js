@@ -7,31 +7,65 @@ const essOwnedIds = new Set(); // chỉ theo dõi các download do extension t�
 const essFinished = new Map(); // id -> { state, error } nếu xong trước khi có waiter
 const essWaiters = new Map();  // id -> resolve
 
+function finishDownload(id, result) {
+  essOwnedIds.delete(id);
+  const resolve = essWaiters.get(id);
+  if (resolve) {
+    essWaiters.delete(id);
+    resolve(result);
+  } else {
+    essFinished.set(id, result);
+  }
+}
+
 chrome.downloads.onChanged.addListener((delta) => {
   if (!essOwnedIds.has(delta.id)) return;
   if (!delta.state || delta.state.current === "in_progress") return;
 
-  const result = {
-    state: delta.state.current,
-    error: delta.error && delta.error.current,
-  };
-  essOwnedIds.delete(delta.id);
+  const id = delta.id;
+  const state = delta.state.current;
+  const error = delta.error && delta.error.current;
 
-  // Xóa entry khỏi lịch sử Download của Chrome (KHÔNG xóa file trên đĩa)
-  // giúp tránh Chrome bị lag/đơ UI khi tải hàng nghìn ảnh liên tiếp.
-  if (result.state === "complete" && chrome.downloads && chrome.downloads.erase) {
-    chrome.downloads.erase({ id: delta.id }, () => {
-      void chrome.runtime.lastError;
-    });
+  if (state !== "complete") {
+    if (chrome.downloads && chrome.downloads.erase) {
+      chrome.downloads.erase({ id }, () => void chrome.runtime.lastError);
+    }
+    finishDownload(id, { state, error: error || "INTERRUPTED" });
+    return;
   }
 
-  const resolve = essWaiters.get(delta.id);
-  if (resolve) {
-    essWaiters.delete(delta.id);
-    resolve(result);
-  } else {
-    essFinished.set(delta.id, result);
-  }
+  // Xác thực file tải xuống không bị rỗng (0 byte) hoặc bị server trả về trang lỗi HTML/JSON
+  chrome.downloads.search({ id }, (items) => {
+    const item = items && items[0];
+    const mime = String((item && item.mime) || "").toLowerCase();
+    const size = item && typeof item.fileSize === "number" ? item.fileSize : -1;
+    const isInvalidMime = mime.startsWith("text/") || mime.includes("json") || mime.includes("xml");
+    const isTooSmall = size >= 0 && size < 128; // ảnh thật luôn > 128 bytes
+
+    if (isInvalidMime || isTooSmall) {
+      // Xóa file rác khỏi ổ đĩa để không làm bẩn thư mục ảnh và báo lỗi để worker retry
+      if (chrome.downloads.removeFile) {
+        chrome.downloads.removeFile(id, () => {
+          void chrome.runtime.lastError;
+          chrome.downloads.erase({ id }, () => void chrome.runtime.lastError);
+        });
+      } else {
+        chrome.downloads.erase({ id }, () => void chrome.runtime.lastError);
+      }
+      finishDownload(id, {
+        state: "interrupted",
+        error: isInvalidMime ? `INVALID_MIME_${mime}` : `EMPTY_FILE_${size}B`,
+      });
+      return;
+    }
+
+    // File hợp lệ: xóa entry khỏi lịch sử Download Chrome (KHÔNG xóa file trên đĩa)
+    // giúp Chrome không bị lag/đơ UI khi tải hàng nghìn ảnh (2-3 GB) liên tiếp.
+    if (chrome.downloads && chrome.downloads.erase) {
+      chrome.downloads.erase({ id }, () => void chrome.runtime.lastError);
+    }
+    finishDownload(id, { state: "complete", error: null, fileSize: size });
+  });
 });
 
 function essWaitDone(id) {
@@ -45,6 +79,7 @@ function essWaitDone(id) {
     setTimeout(() => {
       if (essWaiters.delete(id)) {
         essOwnedIds.delete(id);
+        chrome.downloads.cancel(id, () => void chrome.runtime.lastError);
         resolve({ state: "interrupted", error: "TIMEOUT" });
       }
     }, 90000);
@@ -77,9 +112,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "ESS_CANCEL_DOWNLOADS") {
     for (const id of Array.from(essOwnedIds)) {
-      chrome.downloads.cancel(id, () => {
-        void chrome.runtime.lastError;
-      });
+      chrome.downloads.cancel(id, () => void chrome.runtime.lastError);
     }
     sendResponse({ ok: true });
     return;
@@ -104,7 +137,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       essOwnedIds.add(id);
       const r = await essWaitDone(id);
-      sendResponse({ ok: r.state === "complete", error: r.error });
+      sendResponse({ ok: r.state === "complete", error: r.error, fileSize: r.fileSize || 0 });
     });
     return true;
   }

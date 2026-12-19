@@ -47,14 +47,49 @@ function initExport() {
         return;
       }
 
-      fileUploadContainer.addEventListener("click", () => fileInput.click());
+      const errorBox = document.getElementById("exportError");
+      const showError = (msg) => {
+        if (!errorBox) return;
+        if (!msg) {
+          errorBox.textContent = "";
+          errorBox.classList.add("none");
+        } else {
+          errorBox.textContent = msg;
+          errorBox.classList.remove("none");
+        }
+      };
+
+      const handleFile = (file) => {
+        if (!file) return;
+        if (!file.name.toLowerCase().endsWith(".xlsx") && !file.name.toLowerCase().endsWith(".xls")) {
+          showError("Định dạng không hợp lệ. Chỉ chấp nhận file Excel (.xlsx hoặc .xls).");
+          return;
+        }
+        showError("");
+        selectedFile = file;
+        fileName.textContent = `✅ ${selectedFile.name}`;
+        const reader = new FileReader();
+        reader.readAsDataURL(selectedFile);
+        reader.onload = () => (selectedFileBase64 = reader.result);
+      };
+
       fileInput.addEventListener("change", (event) => {
-        if (event.target.files.length > 0) {
-          selectedFile = event.target.files[0];
-          fileName.textContent = selectedFile.name;
-          const reader = new FileReader();
-          reader.readAsDataURL(selectedFile);
-          reader.onload = () => (selectedFileBase64 = reader.result);
+        if (event.target.files.length > 0) handleFile(event.target.files[0]);
+      });
+
+      // Hỗ trợ kéo thả file Excel trực tiếp vào popup (tránh đóng popup trên Linux)
+      fileUploadContainer.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        fileUploadContainer.classList.add("drag-over");
+      });
+      fileUploadContainer.addEventListener("dragleave", () => {
+        fileUploadContainer.classList.remove("drag-over");
+      });
+      fileUploadContainer.addEventListener("drop", (e) => {
+        e.preventDefault();
+        fileUploadContainer.classList.remove("drag-over");
+        if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+          handleFile(e.dataTransfer.files[0]);
         }
       });
 
@@ -66,25 +101,27 @@ function initExport() {
         .addEventListener("click", initFunctionSelection);
 
       function exportData(exportType) {
+        showError("");
         const fromDate = document.getElementById("fromDate").value;
         const toDate = document.getElementById("toDate").value;
         const imageType = document.getElementById("imageType").value;
+        const speedEl = document.getElementById("downloadSpeed");
+        const speedMode = speedEl ? speedEl.value : "balanced";
 
-        if (!selectedFile) {
-          alert("Please upload an Excel file before exporting.");
+        if (!fromDate || !toDate) {
+          showError("Vui lòng chọn đầy đủ Từ ngày và Đến ngày.");
           return;
         }
-        if (!fromDate || !toDate) {
-          alert("Please select both From Date and To Date");
+        if (fromDate > toDate) {
+          showError("Từ ngày không được lớn hơn Đến ngày.");
           return;
         }
         if (
-          !selectedFile.name.endsWith(".xlsx") &&
-          !selectedFile.name.endsWith(".xls")
+          selectedFile &&
+          !selectedFile.name.toLowerCase().endsWith(".xlsx") &&
+          !selectedFile.name.toLowerCase().endsWith(".xls")
         ) {
-          alert(
-            "Invalid file format. Please upload an Excel file (.xlsx or .xls)."
-          );
+          showError("Định dạng file không hợp lệ. Vui lòng chọn file Excel (.xlsx hoặc .xls).");
           return;
         }
 
@@ -150,10 +187,11 @@ function initExport() {
                             imageType,
                             exportType,
                             selectedFileBase64,
+                            speedMode,
                           ],
                         },
                         () => {
-                          updateStatusBtn("▶", false);
+                          updateStatusBtn("▶ Tải tất cả ảnh", false);
                         }
                       );
                     }
@@ -170,7 +208,8 @@ function initExport() {
         toDate,
         imageType,
         exportType,
-        selectedFileBase64
+        selectedFileBase64,
+        speedMode = "balanced"
       ) {
         const allItems = [];
         (async () => {
@@ -182,11 +221,13 @@ function initExport() {
           const { base64ToFile } = await import(
             chrome.runtime.getURL("module/helperFunctions.js")
           );
-          let selectedFile = base64ToFile(
-            selectedFileBase64,
-            "uploaded.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          );
+          let selectedFile = selectedFileBase64
+            ? base64ToFile(
+                selectedFileBase64,
+                "uploaded.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              )
+            : null;
 
           const { exportToExcel, fetchExportedExcel } = await import(
             chrome.runtime.getURL("module/exportExcel.js")
@@ -242,80 +283,120 @@ function initExport() {
             try { localStorage.setItem("__essUserName", userName); } catch (e) {}
           }
           updateStatusPanel(`👤 userName: ${userName}`);
-          // Web gửi ngày dạng ISO UTC của 00:00 giờ local, vd 2026-11-16 -> 2026-11-15T17:00:00.000Z
-          const toIso = (d) => new Date(d + "T00:00:00").toISOString();
-          const fromDateIso = toIso(fromDate);
-          const toDateIso = toIso(toDate);
+          // Web ESS gửi 00:00 giờ VN (UTC+7) dạng ISO UTC, vd 2026-12-17 -> 2026-12-16T17:00:00.000Z.
+          // Ghi rõ +07:00 để chạy đúng kể cả khi máy Windows đặt sai múi giờ.
+          const toIso = (d) => new Date(d + "T00:00:00+07:00").toISOString();
+
+          // Tách khoảng [fromDate .. toDate] thành từng ngày riêng lẻ để phân trang nhẹ,
+          // tránh lỗi SQL OFFSET quá sâu (500/timeout) và tránh trượt trang khi tải nhiều ngày (2-3 GB).
+          const buildDayList = (startStr, endStr) => {
+            const list = [];
+            const cur = new Date(startStr + "T00:00:00+07:00");
+            const end = new Date(endStr + "T00:00:00+07:00");
+            if (isNaN(cur) || isNaN(end) || cur > end) return [startStr];
+            while (cur <= end) {
+              const y = cur.getUTCFullYear();
+              const vn = new Date(cur.getTime() + 7 * 3600 * 1000);
+              const ds = `${vn.getUTCFullYear()}-${String(vn.getUTCMonth() + 1).padStart(2, "0")}-${String(vn.getUTCDate()).padStart(2, "0")}`;
+              list.push(ds);
+              cur.setUTCDate(cur.getUTCDate() + 1);
+              void y;
+            }
+            return list;
+          };
+
+          const dayList = buildDayList(fromDate, toDate);
+          updateStatusPanel(`📅 Quét ${dayList.length} ngày: ${dayList[0]} → ${dayList[dayList.length - 1]} (tự động phân trang lấy đủ 100%)`);
 
           try {
-            do {
-              if (globalThis.__essControl && globalThis.__essControl.cancelled) {
-                updateStatusPanel("🛑 Đã dừng lấy dữ liệu theo yêu cầu.");
-                return;
-              }
-              updateStatusPanel(`🔎 Đang lấy trang ${currentPage}...`, { progress: true });
-              // Gọi SearchQuery, đọc dạng text rồi mới parse: tránh vỡ "Unexpected end of JSON input"
-              // khi server trả body rỗng. Thử lại tối đa 3 lần với lỗi 5xx / body rỗng.
-              let data = null;
-              let lastErr = "";
-              for (let attempt = 1; attempt <= 3 && !data; attempt++) {
-                if (currentPage === 1 && attempt === 3 && pageSize !== 8) {
-                  pageSize = 8; // web dùng pageSize 8: thử lại với giá trị này
-                  updateStatusPanel("↘️ Thử pageSize = 8 (giống web)...");
+            for (let di = 0; di < dayList.length; di++) {
+              const dayStr = dayList[di];
+              const dayIso = toIso(dayStr);
+              currentPage = 1;
+              let dayTotal = 0;
+              let dayFetched = 0;
+
+              do {
+                while (globalThis.__essControl && globalThis.__essControl.paused && !globalThis.__essControl.cancelled) {
+                  await new Promise((r) => setTimeout(r, 250));
                 }
-                const response = await fetch(`${baseURL}SearchQuery/`, {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Authorization: `Bearer ${token}`,
-                  },
-                  body: JSON.stringify({
-                    page: currentPage,
-                    pageSize: pageSize,
-                    imageType: imageType,
-                    fromDate: fromDateIso,
-                    toDate: toDateIso,
-                    userName: userName,
-                    assessmentResult: null,
-                  }),
-                });
-                const text = await response.text();
-                let parsed = null;
-                try { parsed = text ? JSON.parse(text) : null; } catch (e) { /* không phải JSON */ }
-
-                if (response.ok && parsed) { data = parsed; break; }
-
-                lastErr = response.ok
-                  ? `trang ${currentPage}: server trả body rỗng/không phải JSON (HTTP ${response.status})`
-                  : `trang ${currentPage}: HTTP ${response.status}${parsed?.message ? " - " + parsed.message : text ? " - " + text.slice(0, 200) : ""}`;
-                if (response.status === 401 || response.status === 403) {
-                  throw new Error(`${lastErr}. Token hết hạn — vào lại trang ESS, đăng nhập lại rồi thử lại.`);
+                if (globalThis.__essControl && globalThis.__essControl.cancelled) {
+                  updateStatusPanel("🛑 Đã dừng lấy dữ liệu theo yêu cầu.");
+                  return;
                 }
-                updateStatusPanel(`⚠️ ${lastErr} — thử lại lần ${attempt}/3...`);
-                await new Promise((r) => setTimeout(r, 1500 * attempt));
-              }
-              if (!data) {
-                throw new Error(`${lastErr}. Thử thu hẹp khoảng ngày hoặc giảm pageSize.`);
-              }
 
-              if (currentPage === 1) {
-                totalRecords = data.items?.[0]?.TotalRecords;
-                  // totalRecords
-                updateStatusPanel(`🖼️ Tổng số dòng: ${totalRecords}`);
-              }
+                const dayPct = dayTotal > 0 ? Math.min(99, Math.round((dayFetched / dayTotal) * 100)) : 0;
+                const overallPct = Math.min(99, Math.round(((di + dayPct / 100) / dayList.length) * 100));
+                updateStatusPanel(
+                  dayTotal > 0
+                    ? `🔎 [${dayStr}] Trang ${currentPage} (${dayFetched}/${dayTotal}) — Tổng đã gom: ${imageList.length}`
+                    : `🔎 [${dayStr}] Đang lấy trang ${currentPage}...`,
+                  { progress: true, pct: overallPct }
+                );
 
-              if (currentPage === 1 && data.items && data.items[0]) {
-                globalThis.__essDebug = { searchItemKeys: Object.keys(data.items[0]), firstItem: data.items[0], imageType };
-              }
-              if (data.items && data.items.length > 0) {
-                allItems.push(...data.items);
-                const images = data.items.map((item) => item.ImageName);
-                imageList.push(...images);
-              }
+                // Gọi SearchQuery, đọc dạng text rồi mới parse; thử lại tối đa 4 lần với lỗi 5xx / body rỗng.
+                let data = null;
+                let lastErr = "";
+                for (let attempt = 1; attempt <= 4 && !data; attempt++) {
+                  if (currentPage === 1 && attempt === 3 && pageSize !== 8) {
+                    pageSize = 8; // web dùng pageSize 8: thử lại với giá trị này
+                    updateStatusPanel("↘️ Thử pageSize = 8 (giống web)...");
+                  }
+                  const response = await fetch(`${baseURL}SearchQuery/`, {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      Authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                      page: currentPage,
+                      pageSize: pageSize,
+                      imageType: imageType,
+                      fromDate: dayIso,
+                      toDate: dayIso,
+                      userName: userName,
+                      assessmentResult: null,
+                    }),
+                  });
+                  const text = await response.text();
+                  let parsed = null;
+                  try { parsed = text ? JSON.parse(text) : null; } catch (e) { /* không phải JSON */ }
 
-              if (!data.items || data.items.length === 0) break; // hết dữ liệu, tránh lặp vô hạn
-              currentPage++;
-            } while (imageList.length < totalRecords);
+                  if (response.ok && parsed) { data = parsed; break; }
+
+                  lastErr = response.ok
+                    ? `[${dayStr}] trang ${currentPage}: server trả body rỗng/không phải JSON (HTTP ${response.status})`
+                    : `[${dayStr}] trang ${currentPage}: HTTP ${response.status}${parsed?.message ? " - " + parsed.message : text ? " - " + text.slice(0, 200) : ""}`;
+                  if (response.status === 401 || response.status === 403) {
+                    throw new Error(`${lastErr}. Token hết hạn — vào lại trang ESS, đăng nhập lại rồi thử lại.`);
+                  }
+                  updateStatusPanel(`⚠️ ${lastErr} — thử lại lần ${attempt}/4...`);
+                  await new Promise((r) => setTimeout(r, 1500 * attempt));
+                }
+                if (!data) {
+                  throw new Error(`${lastErr}. Thử thu hẹp khoảng ngày hoặc giảm pageSize.`);
+                }
+
+                if (currentPage === 1) {
+                  dayTotal = Number(data.items?.[0]?.TotalRecords || data.totalCount || 0);
+                  totalRecords += dayTotal;
+                  updateStatusPanel(`🖼️ [${dayStr}] Có ${dayTotal} ảnh (tổng cộng dồn: ${totalRecords})`);
+                }
+
+                if (!globalThis.__essDebug && data.items && data.items[0]) {
+                  globalThis.__essDebug = { searchItemKeys: Object.keys(data.items[0]), firstItem: data.items[0], imageType };
+                }
+                if (data.items && data.items.length > 0) {
+                  allItems.push(...data.items);
+                  const images = data.items.map((item) => item.ImageName);
+                  imageList.push(...images);
+                  dayFetched += data.items.length;
+                }
+
+                if (!data.items || data.items.length === 0) break; // hết dữ liệu của ngày này
+                currentPage++;
+              } while (dayFetched < dayTotal);
+            }
 
             if (imageList.length > 0) {
               if (exportType === "excel") {
@@ -330,7 +411,8 @@ function initExport() {
                   baseURL,
                   updateStatusPanel,
                   Object.fromEntries(allItems.map((it) => [it.ImageName, it.ImageUri])),
-                  imageType
+                  imageType,
+                  speedMode
                 );
                 setTimeout(() =>
                   updateStatusPanel("✅ Xuất dữ liệu thành công!")
@@ -371,15 +453,19 @@ function initExport() {
           updateStatusPanel
         ) {
           try {
-            const essCodes = await readUserExcel(file);
-            updateStatusPanel(`🖼️ Tổng số ảnh cần xử lý: ${essCodes.length}`);
-            const chunks = Math.ceil(essCodes.length / 48);
-            updateStatusPanel(`🔄 Số chunk cần xử lý: ${chunks}`);
+            let essCodes = [];
+            let filterByExcel = false;
+            if (file) {
+              essCodes = await readUserExcel(file);
+              filterByExcel = true;
+              updateStatusPanel(`📋 Lọc theo file Excel: ${essCodes.length} mã ESS CODE`);
+            } else {
+              updateStatusPanel("📋 Không chọn file Excel -> tải TẤT CẢ ảnh trong khoảng ngày đã chọn.");
+            }
 
             // ESS trả file Excel chi tiết rỗng, nên lọc trực tiếp từ kết quả SearchQuery
             const norm = (v) => String(v ?? "").trim().toUpperCase();
-            const lastNum = (v) => { const m = norm(v).match(/(\d+)$/); return m ? String(parseInt(m[1], 10)) : null; };
-            const staff = globalThis.__essStaff || new Map();
+            const staff = filterByExcel ? (globalThis.__essStaff || new Map()) : new Map();
             // Mã nằm trong tên file: CI-12900-BHX-17284-... -> 12900 ; cửa hàng: STR-BHX-17284
             const parts = (n) => String(n || "").split("-");
             const roleOf = (pos) => {
@@ -391,12 +477,43 @@ function initExport() {
               if (p === "FC") return "ROLE-A-FC";
               return "";
             };
+            // Khử trùng allItems theo ImageName (tránh trùng dòng khi phân trang 4.000+ ảnh có ảnh mới phát sinh)
+            const seenNames = new Set();
+            const uniqueItems = [];
+            for (const it of allItems) {
+              if (!it || !it.ImageName || seenNames.has(it.ImageName)) continue;
+              seenNames.add(it.ImageName);
+              uniqueItems.push(it);
+            }
+
+            // Lấy mã nhân viên đầy đủ từ ImageUri (vd: library\image\20261219/checkin/emp-ppt-07071/... -> EMP-PPT-07071)
+            const empCodeFromUri = (uri) => {
+              const segs = String(uri || "").split(/[\\/]+/);
+              for (const sg of segs) {
+                if (/^[A-Za-z]{2,}-[A-Za-z0-9]+-\d+$/i.test(sg)) return sg.toUpperCase();
+              }
+              return "";
+            };
+
             const filteredImages = [];
-            for (let idx = 0; idx < allItems.length; idx++) {
-              const it = allItems[idx];
+            for (let idx = 0; idx < uniqueItems.length; idx++) {
+              const it = uniqueItems[idx];
               const pp = parts(it.ImageName);
-              const info = staff.get("#" + parseInt(pp[1], 10)) || staff.get(norm(it.ImageCreator));
-              if (!info) continue;
+              const uriCode = empCodeFromUri(it.ImageUri);
+              let info = null;
+              if (filterByExcel) {
+                info =
+                  (uriCode && staff.get(uriCode)) ||
+                  staff.get("#" + parseInt(pp[1], 10)) ||
+                  staff.get(norm(it.ImageCreator));
+                if (!info) continue;
+              } else {
+                info = {
+                  code: uriCode || (pp[1] ? String(pp[1]) : ""),
+                  name: it.ImageCreator || it.ImageCreatorName || "",
+                  position: "",
+                };
+              }
               const typeMap = { CI: "CheckIn", CO: "CheckOut" };
               filteredImages.push({
                 TYPEOFPHOTO: it.ImageType || typeMap[pp[0]] || "",
@@ -415,8 +532,8 @@ function initExport() {
                 await new Promise((r) => setTimeout(r, 0));
               }
             }
-            const apiImageList = allItems;
-            updateStatusPanel(`✅ Khớp ${filteredImages.length}/${allItems.length} ảnh theo ESS CODE`);
+            const apiImageList = uniqueItems;
+            updateStatusPanel(`✅ Khớp ${filteredImages.length}/${uniqueItems.length} ảnh theo ESS CODE`);
             console.log("Mẫu ESS CODE trong Excel:", essCodes.slice(0, 5));
             console.log("Mẫu CREATEDUSERCODE từ ESS:", apiImageList.slice(0, 5).map((i) => i.ImageName + " / " + i.ImageCreator));
             if (filteredImages.length === 0) {
@@ -439,7 +556,8 @@ function initExport() {
               baseURL,
               updateStatusPanel,
               uriMap,
-              imageType
+              imageType,
+              speedMode
             );
           } catch (error) {
             console.error("Lỗi:", error);

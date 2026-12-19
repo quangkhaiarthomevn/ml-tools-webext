@@ -74,8 +74,12 @@ export async function readExportedExcel(fileBlob) {
   });
 }
 export async function exportValidExcel(validData, fileName = "Valid Images.xlsx") {
-  // Làm sạch tên file (bỏ ký tự Windows không cho phép) và đảm bảo có đuôi .xlsx
-  fileName = String(fileName || "valid_images").replace(/[\\/:*?"<>|]+/g, "_").trim();
+  // Làm sạch tên file an toàn cho Windows NTFS (bỏ ký tự cấm, ký tự điều khiển, dấu chấm/space cuối)
+  fileName = String(fileName || "valid_images")
+    .replace(/[\x00-\x1f\\/:*?"<>|]+/g, "_")
+    .trim()
+    .replace(/[. ]+$/, "");
+  if (!fileName) fileName = "valid_images";
   if (!/\.xlsx$/i.test(fileName)) fileName += ".xlsx";
   // Cột và định dạng giống file mẫu (sheet Valid Images)
   const columns = [
@@ -123,8 +127,20 @@ export function updateStatusPanel(message, opts = {}) {
     const progressText = document.getElementById("status-progress-text");
     if (progressText) progressText.textContent = String(message);
     if (typeof opts.pct === "number") {
+      const pct = Math.max(0, Math.min(100, Math.round(opts.pct)));
       const bar = document.getElementById("status-progress-bar");
-      if (bar) bar.style.width = `${Math.max(0, Math.min(100, opts.pct))}%`;
+      if (bar) bar.style.width = `${pct}%`;
+      const badge = document.getElementById("status-pct-badge");
+      if (badge) {
+        badge.textContent = `${pct}%`;
+        if (pct >= 100) badge.style.background = "#16a34a";
+      }
+      const restoreBtn = document.getElementById("restore-status");
+      if (restoreBtn) restoreBtn.textContent = pct >= 100 ? "✅ 100%" : `📌 ${pct}%`;
+    }
+    if (typeof opts.metrics === "string") {
+      const metricsEl = document.getElementById("status-metrics");
+      if (metricsEl) metricsEl.textContent = opts.metrics;
     }
     return;
   }
@@ -133,8 +149,12 @@ export function updateStatusPanel(message, opts = {}) {
   if (!statusDiv) return;
 
   // Dùng createElement + textContent thay vì innerHTML += để tránh re-parse toàn bộ DOM (nguyên nhân gây đơ tab) và chống XSS
+  // Set màu chữ inline rõ ràng để không bị CSS global của trang ESS (p { color: #212529 }) ghi đè thành chữ tối
   const p = document.createElement("p");
-  p.style.margin = "2px 0";
+  p.style.margin = "3px 0";
+  p.style.color = "#e2e8f0";
+  p.style.fontSize = "12px";
+  p.style.lineHeight = "1.45";
   p.textContent = String(message);
   statusDiv.appendChild(p);
 
