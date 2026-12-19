@@ -1,0 +1,204 @@
+html{
+    background: linear-gradient(45deg, #ff9a9dc7 0%, #fad0c4b1 99%, #fad0c496 100%);
+
+}
+
+body {
+  font-family: Arial, sans-serif;
+  background:#ff9a9d2b ;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  margin: 0;
+  width: 45em;
+  padding: 20px;
+}
+
+.container {
+  width: 100%;
+  max-width: 450px;
+  padding: 20px;
+  box-sizing: border-box;
+}
+.none{
+  display: none;
+}
+
+.glass {
+  background: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+h1 {
+  text-align: center;
+  color: #333;
+}
+
+.form-group {
+  margin-bottom: 15px;
+}
+
+label {
+  display: block;
+  margin-bottom: 5px;
+  color: #333;
+}
+
+.glass-input {
+  width: 100%;
+  padding: 10px;
+  border: none;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.2);
+  color: #333;
+}
+
+.file-upload {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+}
+
+.file-upload input[type="file"] {
+  display: none;
+}
+
+.glass-button {
+  width: 16em;
+  height:3em;
+  border-radius: 5px;
+  padding: 10px;
+  margin-top: 10px;
+  margin-left: 5%;
+  justify-self: center;
+  align-items: center;
+  border: none;
+  background: (#ff9a9dc7);
+    box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+  backdrop-filter: blur(4px);
+  font-size: 2em;
+  -webkit-backdrop-filter: blur(4px);
+  color: #333;
+  cursor: pointer;
+  transition: background 0.3s ease;
+}
+
+.glass-button:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.glass-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+html {
+    background: linear-gradient(45deg, #ff9a9dc7 0%, #fad0c4b1 99%, #fad0c496 100%);
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background: #ff9a9d2b;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100%;
+    margin: 0;
+    padding: 20px;
+}
+
+.container {
+    width: 100%;
+    max-width: 450px;
+    padding: 20px;
+    box-sizing: border-box;
+}
+
+.glass {
+    background: rgba(255, 255, 255, 0.25);
+    box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+h1 {
+    text-align: center;
+    color: #333;
+}
+
+.section {
+    transition: opacity 0.3s ease;
+}
+
+.form-group {
+    margin-bottom: 15px;
+}
+
+label {
+    display: block;
+    margin-bottom: 5px;
+    color: #333;
+}
+
+.glass-input {
+    width: 100%;
+    padding: 10px;
+    border: none;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.2);
+    color: #333;
+}
+
+.file-upload {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+}
+
+.file-upload input[type="file"] {
+    display: none;
+}
+
+.glass-button {
+    width: 16em;
+    height: 3em;
+    border-radius: 5px;
+    padding: 10px;
+    margin-top: 10px;
+    margin-left: 5%;
+    justify-self: center;
+    align-items: center;
+    border: none;
+    background: #ff9a9dc7;
+    box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+    backdrop-filter: blur(4px);
+    font-size: 2em;
+    -webkit-backdrop-filter: blur(4px);
+    color: #333;
+    cursor: pointer;
+    transition: background 0.3s ease;
+}
+
+.glass-button:hover {
+    background: rgba(255, 255, 255, 0.4);
+}
+
+.glass-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.none {
+    display: none;
+}

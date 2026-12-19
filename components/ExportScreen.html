@@ -1,0 +1,29 @@
+<div id="exportSection" class="section">
+    <h1>Export Data</h1>
+    <div class="form-group">
+        <label for="fromDate">From Date:</label>
+        <input type="date" id="fromDate" class="glass-input">
+    </div>
+    <div class="form-group">
+        <label for="toDate">To Date:</label>
+        <input type="date" id="toDate" class="glass-input">
+    </div>
+    <div class="form-group">
+        <label for="imageType">Select Image Type:</label>
+        <select id="imageType" class="glass-input">
+            <option value="CheckIn">CheckIn</option>
+            <option value="CheckOut">CheckOut</option>
+        </select>
+    </div>
+    <div class="form-group">
+        <label>Upload Excel File:</label>
+        <div class="file-upload glass-input">
+            <span id="file-name">📂 Click to upload</span>
+            <input type="file" id="uploadFile" accept=".xlsx,.xls">
+        </div>
+    </div>
+    <button id="exportExcelBtn" class="none"></button>
+    <button id="exportImagesBtn" class="none"></button>
+    <button id="downloadValidImagesBtn" class="glass-button">▶</button>
+    <button id="backToFunctionsFromExport" class="glass-button">Back</button>
+</div>

@@ -1,0 +1,34 @@
+<!-- components/UploadScreen.html -->
+<div id="uploadSection" class="section">
+    <h1>Upload Data</h1>
+
+    <div class="form-group">
+        <label>Valid Images Folder:</label>
+        <div class="file-upload glass-input">
+            <span id="valid-folder-name">📁 No folder selected</span>
+            <button id="selectValidFolderBtn" class="glass-button">Choose Folder</button>
+            <input type="file" id="validFolder" webkitdirectory directory multiple style="display: none;">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>Invalid Images Folder:</label>
+        <div class="file-upload glass-input">
+            <span id="invalid-folder-name">📁 No folder selected</span>
+            <button id="selectInvalidFolderBtn" class="glass-button">Choose Folder</button>
+            <input type="file" id="invalidFolder" webkitdirectory directory multiple style="display: none;">
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label>Excel File:</label>
+        <div class="file-upload glass-input">
+            <span id="excel-name">📂 No file selected</span>
+            <button id="selectExcelBtn" class="glass-button">Choose File</button>
+            <input type="file" id="uploadExcel" accept=".xlsx,.xls" style="display: none;">
+        </div>
+    </div>
+
+    <button id="submitUploadBtn" class="glass-button">Upload</button>
+    <button id="backToFunctionsFromUpload" class="glass-button">Back</button>
+</div>
