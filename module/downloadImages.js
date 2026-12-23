@@ -410,7 +410,7 @@ export function askSaveDirectory(updateStatusPanel) {
     bar.style.display = "flex";
 
     const hint = document.createElement("div");
-    hint.textContent = "Chọn thư mục lưu ảnh để chạy êm, không bật thông báo Chrome Downloads:";
+    hint.textContent = "Chọn 1 thư mục con (vd D:\\ESS_Images, tránh gốc ổ C:\\ D:\\) để lưu thẳng không cần copy:";
     hint.style.fontSize = "11.5px";
     hint.style.color = "#dbeafe";
     hint.style.lineHeight = "1.35";

@@ -26,8 +26,15 @@
             <option value="light">Nhẹ máy (2 luồng - Êm nhất)</option>
         </select>
     </div>
+    <div class="form-group">
+        <label for="saveMode">Nơi lưu ảnh</label>
+        <select id="saveMode" class="glass-input">
+            <option value="downloads" selected>Mặc định (Downloads/ESS_Images)</option>
+            <option value="folder">Chọn thư mục riêng (VD: D:\ESS_Images)</option>
+        </select>
+    </div>
     <details class="optional-filter">
-        <summary>⚙️ Tùy chọn nâng cao: Lọc theo file Excel (bỏ qua để tải hết)</summary>
+        <summary>⚙️ Tùy chọn nâng cao: Lọc theo file Excel (không bắt buộc)</summary>
         <div class="form-group" style="margin-top:8px;margin-bottom:0;">
             <label for="uploadFile" class="file-upload" id="fileDropZone">
                 <span id="file-name">📂 Chọn hoặc kéo thả file .xlsx / .xls</span>

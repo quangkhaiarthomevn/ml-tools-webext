@@ -107,6 +107,8 @@ function initExport() {
         const imageType = document.getElementById("imageType").value;
         const speedEl = document.getElementById("downloadSpeed");
         const speedMode = speedEl ? speedEl.value : "balanced";
+        const saveModeEl = document.getElementById("saveMode");
+        const useCustomFolder = !!(saveModeEl && saveModeEl.value === "folder");
 
         if (!fromDate || !toDate) {
           showError("Vui lòng chọn đầy đủ Từ ngày và Đến ngày.");
@@ -188,6 +190,7 @@ function initExport() {
                             exportType,
                             selectedFileBase64,
                             speedMode,
+                            useCustomFolder,
                           ],
                         },
                         () => {
@@ -209,9 +212,11 @@ function initExport() {
         imageType,
         exportType,
         selectedFileBase64,
-        speedMode = "balanced"
+        speedMode = "balanced",
+        useCustomFolder = false
       ) {
         const allItems = [];
+        let chosenDirHandle = null;
         (async () => {
           const baseURL = "https://ess-unilever.com/ess/api/AlbumMngt/";
           let pageSize = 48;
@@ -307,9 +312,10 @@ function initExport() {
 
           const dayList = buildDayList(fromDate, toDate);
 
-          // Chọn thư mục lưu NGAY TỪ ĐẦU (chỉ hỏi 1 lần đầu trong phiên, các lần sau tự nhớ và chạy thẳng 1 mạch từ A->Z!)
-          let chosenDirHandle = null;
-          if (exportType === "valid" || exportType === "images") {
+          // Mặc định tự động lưu vào Downloads/ESS_Images/<ngày>/ (đã tắt bong bóng Download -> 0 cần bấm chọn thư mục).
+          // Chỉ hỏi chọn thư mục riêng khi người dùng tick "Chọn thư mục lưu riêng" trong Tùy chọn nâng cao.
+          chosenDirHandle = null;
+          if (useCustomFolder && (exportType === "valid" || exportType === "images")) {
             let reuseOk = false;
             if (globalThis.__essDirHandle && typeof globalThis.__essDirHandle.queryPermission === "function") {
               try {
