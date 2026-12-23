@@ -232,7 +232,7 @@ function initExport() {
           const { exportToExcel, fetchExportedExcel } = await import(
             chrome.runtime.getURL("module/exportExcel.js")
           );
-          const { downloadImages } = await import(
+          const { downloadImages, askSaveDirectory } = await import(
             chrome.runtime.getURL("module/downloadImages.js")
           );
           const {
@@ -306,6 +306,25 @@ function initExport() {
           };
 
           const dayList = buildDayList(fromDate, toDate);
+
+          // Chọn thư mục lưu NGAY TỪ ĐẦU (chỉ hỏi 1 lần đầu trong phiên, các lần sau tự nhớ và chạy thẳng 1 mạch từ A->Z!)
+          let chosenDirHandle = null;
+          if (exportType === "valid" || exportType === "images") {
+            let reuseOk = false;
+            if (globalThis.__essDirHandle && typeof globalThis.__essDirHandle.queryPermission === "function") {
+              try {
+                reuseOk = (await globalThis.__essDirHandle.queryPermission({ mode: "readwrite" })) === "granted";
+              } catch (e) { reuseOk = false; }
+            }
+            if (reuseOk) {
+              chosenDirHandle = globalThis.__essDirHandle;
+              updateStatusPanel(`📁 Dùng lại thư mục đã chọn: "${chosenDirHandle.name}"`);
+            } else {
+              chosenDirHandle = await askSaveDirectory(updateStatusPanel);
+              if (chosenDirHandle) globalThis.__essDirHandle = chosenDirHandle;
+            }
+          }
+
           updateStatusPanel(`📅 Quét ${dayList.length} ngày: ${dayList[0]} → ${dayList[dayList.length - 1]} (tự động phân trang lấy đủ 100%)`);
 
           try {
@@ -412,7 +431,8 @@ function initExport() {
                   updateStatusPanel,
                   Object.fromEntries(allItems.map((it) => [it.ImageName, it.ImageUri])),
                   imageType,
-                  speedMode
+                  speedMode,
+                  chosenDirHandle
                 );
                 setTimeout(() =>
                   updateStatusPanel("✅ Xuất dữ liệu thành công!")
@@ -649,7 +669,7 @@ function initExport() {
             }
             const validFileName = "Valid Images.xlsx";
             console.log("Tên file Excel:", validFileName);
-            await exportValidExcel(filteredImages, validFileName);
+            await exportValidExcel(filteredImages, validFileName, chosenDirHandle);
             const validImageNames = filteredImages.map(
               (img) => img.NAMEOFPHOTO
             );
@@ -661,7 +681,8 @@ function initExport() {
               updateStatusPanel,
               uriMap,
               imageType,
-              speedMode
+              speedMode,
+              chosenDirHandle
             );
           } catch (error) {
             console.error("Lỗi:", error);

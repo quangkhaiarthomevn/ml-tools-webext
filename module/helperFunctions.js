@@ -73,7 +73,7 @@ export async function readExportedExcel(fileBlob) {
     reader.readAsArrayBuffer(fileBlob);
   });
 }
-export async function exportValidExcel(validData, fileName = "Valid Images.xlsx") {
+export async function exportValidExcel(validData, fileName = "Valid Images.xlsx", dirHandle = null) {
   // Làm sạch tên file an toàn cho Windows NTFS (bỏ ký tự cấm, ký tự điều khiển, dấu chấm/space cuối)
   fileName = String(fileName || "valid_images")
     .replace(/[\x00-\x1f\\/:*?"<>|]+/g, "_")
@@ -100,6 +100,20 @@ export async function exportValidExcel(validData, fileName = "Valid Images.xlsx"
   });
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+  // Nếu đã chọn thư mục lưu trực tiếp, ghi luôn file Excel vào chung thư mục đó (không bật Chrome Downloads)
+  if (dirHandle && typeof dirHandle.getFileHandle === "function") {
+    try {
+      const fh = await dirHandle.getFileHandle(fileName, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    } catch (e) {
+      console.warn("Không ghi được Excel vào thư mục đã chọn, chuyển sang tải thường:", e);
+    }
+  }
+
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = fileName;

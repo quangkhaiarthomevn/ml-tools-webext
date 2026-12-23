@@ -398,7 +398,7 @@ async function downloadToDisk(imageList, initialToken, baseURL, updateStatusPane
 }
 
 // Hỏi người dùng chọn thư mục lưu trực tiếp bằng File System Access API (không đi qua Chrome Downloads -> 0 lag Chrome)
-function askSaveDirectory(updateStatusPanel) {
+export function askSaveDirectory(updateStatusPanel) {
   if (typeof window === "undefined" || typeof window.showDirectoryPicker !== "function") {
     return Promise.resolve(null);
   }
@@ -715,7 +715,8 @@ export async function downloadImages(
   updateStatusPanel,
   uriMap = {},
   imageType = "",
-  speedMode = "balanced"
+  speedMode = "balanced",
+  preselectedDirHandle = undefined
 ) {
   // Khử trùng tên ảnh để không tải lặp
   imageList = Array.from(new Set(imageList.filter(Boolean)));
@@ -734,7 +735,10 @@ export async function downloadImages(
   let skipDirect = false;
   let diskFailReasons = new Map();
 
-  const dirHandle = await askSaveDirectory(updateStatusPanel);
+  const dirHandle =
+    preselectedDirHandle !== undefined
+      ? preselectedDirHandle
+      : await askSaveDirectory(updateStatusPanel);
   if (dirHandle) {
     const res = await downloadToDirectory(dirHandle, imageList, token, baseURL, updateStatusPanel, uriMap, speedMode);
     diskOk = res.ok;
