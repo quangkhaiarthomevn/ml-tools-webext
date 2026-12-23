@@ -1,8 +1,8 @@
 {
   "name": "ESS Data & Image Exporter",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "manifest_version": 3,
-  "permissions": ["activeTab", "scripting", "storage", "downloads"],
+  "permissions": ["activeTab", "scripting", "storage", "downloads", "downloads.ui"],
   "background": {
     "service_worker": "background.js"
   },

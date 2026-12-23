@@ -22,10 +22,11 @@ description: >-
 3. Paginates `POST AlbumMngt/SearchQuery/` (`pageSize=48`, falls back to `8` on attempt 3, 3 retries on 5xx/empty body).
 4. `readUserExcel()` builds `globalThis.__essStaff` keyed by full `ESS CODE` and `"#" + lastNumber`.
 5. `exportValidImages()` filters `allItems` directly (because ESS `ExportSelectedAlbum` returns empty Excel), writes `Valid Images.xlsx` via `ExcelJS`, then calls `downloadImages()`.
-6. `downloadImages()` deduplicates `imageList` and pings `background.js` (`ESS_PING`):
-   - **Primary (2–3 GB safe)**: Auto-resumes via `localStorage` daily checkpoints (`__ess_dl_done_v1_<day>`, 7-day TTL), pre-probes URL variant once, refreshes token from `sessionStorage` on repeated failures, runs **Pass 1** (4 workers, exponential backoff) + **Pass 2 retry** (2 workers) via `ESS_DOWNLOAD`. `background.js` validates `fileSize >= 128` and non-text/html MIME (auto-deletes corrupt files for retry) and erases completed entries from Chrome download history.
-   - **Fallback**: Only enters daily ZIP fallback (80 MB part split) when `chrome.downloads` is unavailable or `leftover <= 500`; otherwise exports `Failed_Images_<timestamp>.txt` so user can re-run and resume without OOM.
-   - **Controls**: `#custom-status-panel` exposes Pause/Resume/Stop via `globalThis.__essControl` (`{ paused, cancelled }`) and in-place progress bar updates (`updateStatusPanel(msg, { progress: true, pct })`).
+6. `downloadImages()` deduplicates `imageList`:
+   - **Primary (v2.1.0 — File System Access API, 0 Chrome lag)**: Prompts user once via `#status-action-bar` (`showDirectoryPicker`) to pick any target folder, streams validated images (magic-byte + `>=128B`) directly into `<folder>/<YYYY-MM-DD>/`, resumes directly by checking existing files on disk, runs Pass 1 (2/4/6 workers per `speedMode`) + Pass 2 retry (2 workers), and writes `Failed_Images_*.txt` into the chosen folder if needed.
+   - **Secondary (Chrome Downloads fallback)**: Calls `ESS_SET_DOWNLOAD_UI` (`downloads.ui` permission) to disable Chrome's Download Bubble during transfer, auto-resumes via `localStorage` daily checkpoints, validates `fileSize >= 128` + non-text/html MIME in `background.js`, and erases completed history entries.
+   - **Tertiary (ZIP fallback)**: Only enters daily ZIP fallback (80 MB part split) when `chrome.downloads` is unavailable or `leftover <= 500`.
+   - **Controls**: `#custom-status-panel` exposes Pause/Resume/Stop via `globalThis.__essControl` (`{ paused, cancelled }`) and live `%` + speed + ETA updates.
 
 ## Detailed API Reference
 Read [ess-api-contract.md](./references/ess-api-contract.md) only when changing ESS request payloads, headers, filename parsing, or role mapping.

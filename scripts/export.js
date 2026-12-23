@@ -463,8 +463,97 @@ function initExport() {
               updateStatusPanel("📋 Không chọn file Excel -> tải TẤT CẢ ảnh trong khoảng ngày đã chọn.");
             }
 
+            // Lấy danh sách nhân viên trực tiếp từ ESS (/api/Employee/SearchData) để tự điền USERROLECODE & position
+            // Cache 30 phút trong globalThis.__essEmpDir để không phải gọi lại nhiều lần trong cùng phiên.
+            async function fetchEssEmployeeMap() {
+              const CACHE_TTL = 30 * 60 * 1000;
+              if (
+                globalThis.__essEmpDir &&
+                Date.now() - globalThis.__essEmpDir.ts < CACHE_TTL &&
+                globalThis.__essEmpDir.map.size > 0
+              ) {
+                return globalThis.__essEmpDir.map;
+              }
+              const empUrl = "https://ess-unilever.com/ess/api/Employee/SearchData";
+              const empMap = new Map();
+              const shortPos = (roleName, roleCode) => {
+                const rn = String(roleName || "").trim();
+                if (rn.includes("-")) return rn.split("-")[0].trim();
+                if (rn) return rn;
+                const rc = String(roleCode || "").trim();
+                return rc ? rc.split("-").pop() : "";
+              };
+              const addEmp = (e) => {
+                if (!e || !e.employeeCode) return;
+                const code = norm(e.employeeCode);
+                const info = {
+                  code,
+                  name: String(e.employeeName || "").trim(),
+                  roleCode: String(e.roleCode || "").trim(),
+                  position: shortPos(e.roleName, e.roleCode),
+                };
+                if (!empMap.has(code)) empMap.set(code, info);
+                const m = code.match(/(\d+)$/);
+                if (m) {
+                  const numKey = "#" + parseInt(m[1], 10);
+                  if (!empMap.has(numKey)) empMap.set(numKey, info);
+                }
+                const nm = norm(e.employeeName).replace(/\s*\([^)]*\)\s*$/, "");
+                if (nm && !empMap.has(nm)) empMap.set(nm, info);
+              };
+
+              // Thử entity: {} (lấy cả active & mới nghỉ); nếu lỗi thì fallback entity: { status: true }
+              const queries = [{}, { status: true }];
+              for (const entity of queries) {
+                let page = 1;
+                let total = 0;
+                let fetched = 0;
+                const empPageSize = 200;
+                let ok = false;
+                try {
+                  do {
+                    const res = await fetch(empUrl, {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${token}`,
+                      },
+                      body: JSON.stringify({
+                        entity,
+                        sortedColumns: {},
+                        page,
+                        pageSize: empPageSize,
+                        hasPagging: 1,
+                      }),
+                    });
+                    if (!res.ok) break;
+                    const json = await res.json();
+                    const items = Array.isArray(json.items) ? json.items : [];
+                    if (page === 1) {
+                      total = Number(items[0]?.totalRecords || json.totalCount || items.length);
+                    }
+                    items.forEach(addEmp);
+                    fetched += items.length;
+                    ok = true;
+                    if (items.length === 0) break;
+                    page++;
+                  } while (fetched < total);
+                } catch (err) {
+                  console.warn("Không lấy được danh sách nhân viên ESS:", err);
+                }
+                if (ok && empMap.size > 0) break;
+              }
+
+              if (empMap.size > 0) {
+                globalThis.__essEmpDir = { ts: Date.now(), map: empMap };
+                updateStatusPanel(`👥 Đã tải Role nhân sự từ ESS thành công.`);
+              }
+              return empMap;
+            }
+
             // ESS trả file Excel chi tiết rỗng, nên lọc trực tiếp từ kết quả SearchQuery
             const norm = (v) => String(v ?? "").trim().toUpperCase();
+            const essEmpMap = await fetchEssEmployeeMap();
             const staff = filterByExcel ? (globalThis.__essStaff || new Map()) : new Map();
             // Mã nằm trong tên file: CI-12900-BHX-17284-... -> 12900 ; cửa hàng: STR-BHX-17284
             const parts = (n) => String(n || "").split("-");
@@ -500,32 +589,47 @@ function initExport() {
               const it = uniqueItems[idx];
               const pp = parts(it.ImageName);
               const uriCode = empCodeFromUri(it.ImageUri);
+              const numKey = pp[1] ? "#" + parseInt(pp[1], 10) : "";
+              const creatorKey = norm(it.ImageCreator).replace(/\s*\([^)]*\)\s*$/, "");
+              const essInfo =
+                (uriCode && essEmpMap.get(uriCode)) ||
+                (numKey && essEmpMap.get(numKey)) ||
+                (creatorKey && essEmpMap.get(creatorKey)) ||
+                null;
+
               let info = null;
               if (filterByExcel) {
                 info =
                   (uriCode && staff.get(uriCode)) ||
-                  staff.get("#" + parseInt(pp[1], 10)) ||
-                  staff.get(norm(it.ImageCreator));
+                  (numKey && staff.get(numKey)) ||
+                  (creatorKey && staff.get(creatorKey));
                 if (!info) continue;
               } else {
                 info = {
-                  code: uriCode || (pp[1] ? String(pp[1]) : ""),
-                  name: it.ImageCreator || it.ImageCreatorName || "",
-                  position: "",
+                  code: (essInfo && essInfo.code) || uriCode || (pp[1] ? String(pp[1]) : ""),
+                  name: (essInfo && essInfo.name) || it.ImageCreator || it.ImageCreatorName || "",
+                  position: (essInfo && essInfo.position) || "",
+                  roleCode: (essInfo && essInfo.roleCode) || "",
                 };
               }
               const typeMap = { CI: "CheckIn", CO: "CheckOut" };
+              const finalPosition = info.position || (essInfo && essInfo.position) || "";
+              const finalRoleCode =
+                it.RoleCode ||
+                info.roleCode ||
+                (essInfo && essInfo.roleCode) ||
+                roleOf(finalPosition);
               filteredImages.push({
                 TYPEOFPHOTO: it.ImageType || typeMap[pp[0]] || "",
                 NAMEOFPHOTO: it.ImageName,
                 CREATEDUSERCODE: info.code,
                 CREATEDUSERNAME: String(it.ImageCreator || it.ImageCreatorName || info.name).replace(/\s*\([^)]*\)\s*$/, "").toUpperCase(),
-                USERROLECODE: it.RoleCode || roleOf(info.position),
+                USERROLECODE: finalRoleCode,
                 CREATEDTIME: it.CreatedTimeStr,
                 LASTUPDATEDTIME: it.ImageTimeStr,
                 STORECODE: pp.length > 3 ? `STR-${pp[2]}-${pp[3]}` : "",
                 STORENAME: it.StoreName,
-                position: info.position,
+                position: finalPosition,
               });
               // Nhường main thread mỗi 500 dòng để trình duyệt không bị khựng
               if (idx > 0 && idx % 500 === 0) {

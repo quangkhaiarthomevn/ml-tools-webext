@@ -110,6 +110,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
 
+  if (message.type === "ESS_SET_DOWNLOAD_UI") {
+    try {
+      if (chrome.downloads && typeof chrome.downloads.setUiOptions === "function") {
+        chrome.downloads.setUiOptions({ enabled: !!message.enabled }, () => {
+          void chrome.runtime.lastError;
+          sendResponse({ ok: true });
+        });
+        return true;
+      }
+    } catch (e) { /* ignore on older Chrome */ }
+    sendResponse({ ok: false });
+    return;
+  }
+
   if (message.type === "ESS_CANCEL_DOWNLOADS") {
     for (const id of Array.from(essOwnedIds)) {
       chrome.downloads.cancel(id, () => void chrome.runtime.lastError);

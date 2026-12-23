@@ -31,7 +31,7 @@
   panel.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
       <div style="display:flex;align-items:center;gap:8px;">
-        <strong style="font-size:14px;">ESS Exporter <span style="font-size:11px;color:#94a3b8;font-weight:500;">v2.0.0</span></strong>
+        <strong style="font-size:14px;">ESS Exporter <span style="font-size:11px;color:#94a3b8;font-weight:500;">v2.1.0</span></strong>
         <span id="status-pct-badge" style="padding:2px 7px;border-radius:10px;background:#2563eb;color:#fff;font-weight:bold;font-size:12px;">0%</span>
       </div>
       <div style="display:flex;gap:4px;">
@@ -48,6 +48,7 @@
       </div>
       <div id="status-metrics" style="font-size:11px;color:#cbd5e1;margin-top:5px;min-height:15px;"></div>
     </div>
+    <div id="status-action-bar" style="display:none;flex-direction:column;gap:6px;margin:8px 0;padding:8px;border-radius:8px;background:rgba(59,130,246,0.14);border:1px solid rgba(59,130,246,0.35);"></div>
     <div id="status-content" style="max-height:220px;overflow-y:auto;font-size:12px;line-height:1.4;border-top:1px solid rgba(255,255,255,0.12);padding-top:6px;"></div>
   `;
 

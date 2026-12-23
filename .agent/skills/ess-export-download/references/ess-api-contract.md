@@ -15,6 +15,9 @@
    - Official web payload: `{ imageType, imageNames: ["CI-..."], ids: [null, ...] }` (placed first in `shapes`).
 4. **`POST ExportSelectedAlbum`** (legacy, currently returns empty rows on ESS)
    - Body: `{ imageName: chunk.join(";"), imageType }`
+5. **`POST ../Employee/SearchData`** (auto-populates `USERROLECODE` & `position` without needing user Excel)
+   - Body: `{ entity: {} | { status: true }, sortedColumns: {}, page, pageSize: 200, hasPagging: 1 }`
+   - Response: `{ items: [{ employeeCode, employeeName, roleCode, roleName, totalRecords }], totalCount }`
 
 ## Filename & Excel Mapping
 - `ImageName` format: `<CI|CO>-<empNum>-<channel>-<storeNum>-...`
